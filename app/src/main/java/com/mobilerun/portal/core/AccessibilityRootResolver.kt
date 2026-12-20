@@ -124,7 +124,7 @@ internal object AccessibilityRootResolver {
      * Application windows on one display only, topmost first. Never falls back to the focused
      * display: an empty result means "nothing readable there", which callers must treat as a stop.
      */
-    fun resolveOnDisplay(service: MobilerunAccessibilityService, displayId: Int): List<RootCandidate> {
+    fun resolveOnDisplay(service: MobilerunAccessibilityService, displayId: Int, batch: Boolean = false): List<RootCandidate> {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return emptyList()
         val windows = try {
             service.windowsOnAllDisplays.get(displayId)
@@ -138,7 +138,7 @@ internal object AccessibilityRootResolver {
                 .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                 .sortedByDescending { it.layer }
                 .forEach { descriptor ->
-                    val root = readWindowRoot(descriptor) ?: return@forEach
+                    val root = readWindowRoot(descriptor, batch) ?: return@forEach
                     candidates += RootCandidate(root, descriptor.id, descriptor.layer)
                 }
         } finally {
@@ -185,8 +185,11 @@ internal object AccessibilityRootResolver {
         null
     }
 
-    private fun readWindowRoot(descriptor: WindowDescriptor): AccessibilityNodeInfo? = try {
-        descriptor.window.root
+    private fun readWindowRoot(descriptor: WindowDescriptor, batch: Boolean = false): AccessibilityNodeInfo? = try {
+        if (batch && android.os.Build.VERSION.SDK_INT >= 33) {
+            descriptor.window.getRoot(AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or
+                AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE)
+        } else descriptor.window.root
     } catch (e: RuntimeException) {
         logFailure(
             "Unable to read accessibility window root id=${descriptor.id} layer=${descriptor.layer}",

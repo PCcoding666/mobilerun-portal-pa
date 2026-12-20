@@ -38,7 +38,47 @@ class StateRepository(private val service: MobilerunAccessibilityService?) {
 
     fun getFullTree(filter: Boolean): JSONObject? {
         val svc = service ?: return null
-        val candidates = AccessibilityRootResolver.resolve(svc)
+        return buildTree(svc, AccessibilityRootResolver.resolve(svc), filter)
+    }
+
+    /** Live virtual display only. Resolve roots once for the unfiltered tree
+     * and phone state. Never resolve the main screen during display teardown. */
+    internal fun liveState(session: TargetDisplay.Session): JSONObject? {
+        val display = session.display ?: return null
+        val svc = service ?: return null
+        val started = System.nanoTime()
+        val roots = AccessibilityRootResolver.resolveOnDisplay(svc, display, batch = true)
+        val resolved = System.nanoTime()
+        val first = roots.firstOrNull() ?: return null
+        val phone = try {
+            svc.displayPhoneState(first.root)
+        } catch (e: Throwable) {
+            recycleRoots(roots.map { it.root })
+            throw e
+        }
+        val focused = System.nanoTime()
+        val tree = buildTree(svc, roots, filter = false, batch = true) ?: return null
+        val built = System.nanoTime()
+        if (tree.optString("packageName").isNotEmpty() && tree.optString("packageName") != phone.optString("packageName")) return null
+        return JSONObject().apply {
+            put("a11y_tree", tree)
+            put("phone_state", phone)
+            put("device_context", getDeviceContext())
+            put("pa_display", display)
+            put("pa_timing", JSONObject().apply {
+                put("roots", (resolved - started) / 1_000_000)
+                put("focus", (focused - resolved) / 1_000_000)
+                put("tree", (built - focused) / 1_000_000)
+            })
+        }
+    }
+
+    private fun buildTree(
+        svc: MobilerunAccessibilityService,
+        candidates: List<AccessibilityRootResolver.RootCandidate>,
+        filter: Boolean,
+        batch: Boolean = false
+    ): JSONObject? {
         var consumedCount = 0
         return try {
             val bounds = if (filter) svc.getScreenBounds() else null
@@ -52,6 +92,7 @@ class StateRepository(private val service: MobilerunAccessibilityService?) {
                 val tree = AccessibilityTreeBuilder.buildFullAccessibilityTreeJson(
                     candidate.root,
                     bounds,
+                    batch,
                 ) ?: continue
 
                 val primary = primaryTree

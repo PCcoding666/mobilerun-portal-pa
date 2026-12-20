@@ -268,6 +268,19 @@ class ApiHandler(
         return ApiResponse.Success(combined.toString())
     }
 
+    internal fun liveState(display: Int): ApiResponse {
+        val session = com.mobilerun.portal.core.TargetDisplay.session
+        if (display < 1 || session.display != display) return ApiResponse.Error("live_display_changed")
+        return a11yReads.fresh(3_500L) {
+            val state = stateRepo.liveState(session)
+            when {
+                session !== com.mobilerun.portal.core.TargetDisplay.session -> ApiResponse.Error("live_display_changed")
+                state == null -> ApiResponse.Error("live_unavailable")
+                else -> ApiResponse.RawObject(state)
+            }
+        }
+    }
+
     fun getStateFull(filter: Boolean): ApiResponse =
         a11yReads.wrap("state_full:filter=$filter", A11Y_READ_TIMEOUT_MS) { getStateFullUncached(filter) }
 

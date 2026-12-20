@@ -227,6 +227,19 @@ class SocketServer(
                     sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
                     return
                 }
+                if (endpoint == LiveState.PATH) {
+                    if (authHeaders != 1 || bearer.isNullOrEmpty() || bearer != expectedToken) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                        return
+                    }
+                    val display = LiveState.display(path)
+                    if (display == null || method != "GET" || transferEncoding || contentLength != 0) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                        return
+                    }
+                    sendLiveState(outputStream, display)
+                    return
+                }
                 when (method) {
                     "GET" -> {
                         val trace = ProbeTrace.create(
@@ -439,6 +452,29 @@ class SocketServer(
         if (!path.contains("?")) return true
         val queryString = path.substringAfter("?")
         return !queryString.contains("filter=false")
+    }
+
+    private fun sendLiveState(out: OutputStream, display: Int) {
+        val session = com.mobilerun.portal.core.TargetDisplay.session
+        val start = SystemClock.elapsedRealtime()
+        val result = apiHandler.liveState(display)
+        val read = SystemClock.elapsedRealtime()
+        val json = result.toJson()
+        val serialized = SystemClock.elapsedRealtime()
+        val bytes = LiveState.encode(json)
+        val encoded = SystemClock.elapsedRealtime()
+        if (session !== com.mobilerun.portal.core.TargetDisplay.session) {
+            sendErrorResponse(out, 409, "Display changed")
+            return
+        }
+        val headers = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/json\r\nContent-Encoding: gzip\r\n" +
+            "Content-Length: ${bytes.size}\r\nCache-Control: no-store\r\n" +
+            "X-PA-Read-Ms: ${read-start}\r\nX-PA-Json-Ms: ${serialized-read}\r\n" +
+            "X-PA-Gzip-Ms: ${encoded-serialized}\r\nConnection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.US_ASCII))
+        out.write(bytes)
+        out.flush()
     }
 
     private fun sendHttpResponse(outputStream: OutputStream, response: String, trace: ProbeTrace? = null) {

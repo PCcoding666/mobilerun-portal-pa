@@ -6,6 +6,11 @@ package com.mobilerun.portal.core
  * keep using the main screen without their app being read or typed into. Null = upstream behaviour.
  */
 object TargetDisplay {
-    @Volatile
-    var id: Int? = null
+    // A reset, including a switch back to the same ID, ends the old session.
+    class Session(val display: Int?)
+    @Volatile var session = Session(null)
+        private set
+    var id: Int?
+        get() = session.display
+        set(value) { session = Session(value) }
 }

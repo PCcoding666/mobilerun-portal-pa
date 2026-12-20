@@ -34,6 +34,31 @@ class A11yReadGate(
     private data class Snapshot(val payload: String, val raw: Boolean, val tsMs: Long)
 
     private val threadSeq = AtomicInteger()
+    private val freshBusy = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** A Live guard must never consume a cached snapshot or join an older
+     * read. Bound even non-interruptible Binder stalls to one pool worker. */
+    fun fresh(timeoutMs: Long, produce: () -> ApiResponse): ApiResponse {
+        if (!freshBusy.compareAndSet(false, true)) return ApiResponse.Error("live_busy")
+        val task = try {
+            executor.submit(Callable {
+                try { produce() } finally { freshBusy.set(false) }
+            })
+        } catch (_: RejectedExecutionException) {
+            freshBusy.set(false)
+            return ApiResponse.Error("live_busy")
+        }
+        return try {
+            task.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            ApiResponse.Error("live_timeout")
+        } catch (_: ExecutionException) {
+            ApiResponse.Error("live_unavailable")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            ApiResponse.Error("live_interrupted")
+        }
+    }
 
     // Bounded cached pool: reuse an idle worker, else spawn one (up to
     // maxWorkers), else reject (all workers wedged). core=0 + SynchronousQueue

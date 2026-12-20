@@ -27,16 +27,18 @@ object AccessibilityTreeBuilder {
      */
     fun buildFullAccessibilityTreeJson(
         node: AccessibilityNodeInfo,
-        screenBounds: Rect? = null
+        screenBounds: Rect? = null,
+        batch: Boolean = false
     ): JSONObject? {
-        return buildFullAccessibilityTreeJson(node, screenBounds, 0, mutableSetOf())
+        return buildFullAccessibilityTreeJson(node, screenBounds, 0, mutableSetOf(), batch)
     }
 
     private fun buildFullAccessibilityTreeJson(
         node: AccessibilityNodeInfo,
         screenBounds: Rect?,
         depth: Int,
-        activeNodePath: MutableSet<AccessibilityNodeInfo>
+        activeNodePath: MutableSet<AccessibilityNodeInfo>,
+        batch: Boolean
     ): JSONObject? {
         val rect = Rect()
         try {
@@ -47,7 +49,7 @@ object AccessibilityTreeBuilder {
             return null
         }
 
-        val nodeKey = AccessibilityTraversalGuard.createTraversalKey(node, rect)
+        val nodeKey by lazy(LazyThreadSafetyMode.NONE) { AccessibilityTraversalGuard.createTraversalKey(node, rect) }
         if (AccessibilityTraversalGuard.isTooDeep(depth)) {
             Log.w(
                 TAG,
@@ -87,7 +89,10 @@ object AccessibilityTreeBuilder {
             }
             for (i in 0 until childCount) {
                 val child = try {
-                    node.getChild(i)
+                    if (batch && android.os.Build.VERSION.SDK_INT >= 33) {
+                        node.getChild(i, AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or
+                            AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE)
+                    } else node.getChild(i)
                 } catch (e: RuntimeException) {
                     Log.e(
                         TAG,
@@ -112,6 +117,7 @@ object AccessibilityTreeBuilder {
                     screenBounds,
                     depth + 1,
                     activeNodePath,
+                    batch,
                 )
                 if (childJson != null) {
                     childrenArray.put(childJson)

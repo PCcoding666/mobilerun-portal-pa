@@ -846,6 +846,18 @@ class MobilerunAccessibilityService : AccessibilityService(), ConfigManager.Conf
         }
     }
 
+    internal fun displayPhoneState(root: AccessibilityNodeInfo): org.json.JSONObject {
+        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        return try {
+            val pkg = root.packageName?.toString()
+            com.mobilerun.portal.core.JsonBuilders.phoneStateToJson(
+                PhoneState(focus, false, pkg, getAppName(pkg), focus?.isEditable ?: false, null)
+            )
+        } finally {
+            if (focus !== root) focus?.recycle()
+        }
+    }
+
     fun getPhoneState(): PhoneState {
         // Personal-agent patch: on a target display, report only that display's top app.
         if (com.mobilerun.portal.core.TargetDisplay.id != null) {
