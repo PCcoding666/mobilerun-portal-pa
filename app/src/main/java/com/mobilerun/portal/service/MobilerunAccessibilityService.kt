@@ -847,6 +847,13 @@ class MobilerunAccessibilityService : AccessibilityService(), ConfigManager.Conf
     }
 
     fun getPhoneState(): PhoneState {
+        // Personal-agent patch: on a target display, report only that display's top app.
+        if (com.mobilerun.portal.core.TargetDisplay.id != null) {
+            val root = com.mobilerun.portal.core.AccessibilityRootResolver.targetRoot(this)
+            val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            val pkg = root?.packageName?.toString()
+            return PhoneState(focused, false, pkg, getAppName(pkg), focused?.isEditable ?: false, null)
+        }
         val focusedNode = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFocus(
             AccessibilityNodeInfo.FOCUS_ACCESSIBILITY
         )
@@ -970,10 +977,11 @@ class MobilerunAccessibilityService : AccessibilityService(), ConfigManager.Conf
     }
 
     fun inputText(text: String, clear: Boolean): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val onTarget = com.mobilerun.portal.core.TargetDisplay.id != null
+        val root = (if (onTarget) com.mobilerun.portal.core.AccessibilityRootResolver.targetRoot(this) else rootInActiveWindow) ?: return false
 
-        // Strategy 1: Find focused input directly
-        var targetNode = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        // Strategy 1: Find focused input directly (inside the target display when set)
+        var targetNode = if (onTarget) root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) else findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
 
         // Strategy 2: If no focus, try to find editable node in the tree
         if (targetNode == null) {
@@ -1050,9 +1058,10 @@ class MobilerunAccessibilityService : AccessibilityService(), ConfigManager.Conf
     }
 
     fun deleteText(count: Int, forward: Boolean = false): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val onTarget = com.mobilerun.portal.core.TargetDisplay.id != null
+        val root = (if (onTarget) com.mobilerun.portal.core.AccessibilityRootResolver.targetRoot(this) else rootInActiveWindow) ?: return false
 
-        var targetNode = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        var targetNode = if (onTarget) root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) else findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (targetNode == null) {
             targetNode = findEditableNode(root)
         }

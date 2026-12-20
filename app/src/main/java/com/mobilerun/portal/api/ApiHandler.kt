@@ -2,6 +2,8 @@ package com.mobilerun.portal.api
 
 import android.accessibilityservice.AccessibilityService
 import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.os.PowerManager
 import android.app.ActivityManager
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -190,6 +192,16 @@ class ApiHandler(
     // Queries
     fun ping() = ApiResponse.Success("pong")
 
+    fun getDeviceStatus(): ApiResponse {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (power == null || keyguard == null) return ApiResponse.Error("Device status unavailable")
+        return ApiResponse.Success(JSONObject().apply {
+            put("interactive", power.isInteractive)
+            put("keyguardLocked", keyguard.isKeyguardLocked)
+        })
+    }
+
     private fun requireAccessibilityService(): ApiResponse.Error? {
         return if (stateRepo.hasAccessibilityService) {
             null
@@ -361,7 +373,8 @@ class ApiHandler(
 
     // Keyboard actions
     fun keyboardInput(base64Text: String, clear: Boolean): ApiResponse {
-        val ime = getKeyboardIME()
+        // Personal-agent patch: the IME follows the focused display; on a target display set text directly.
+        val ime = if (com.mobilerun.portal.core.TargetDisplay.id != null) null else getKeyboardIME()
         if (ime != null) {
             when (ime.inputB64TextResult(base64Text, clear)) {
                 TextInputResult.Verified -> {

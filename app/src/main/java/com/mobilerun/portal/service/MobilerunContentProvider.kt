@@ -589,6 +589,7 @@ class MobilerunContentProvider : ContentProvider() {
         private const val CLOUD_STATUS = 35
         private const val CLOUD_TASKS_LAUNCH = 36
         private const val STREAM_SESSION_LIMIT = 37
+        private const val TARGET_DISPLAY = 90
 
         private val uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {
             addURI(AUTHORITY, "a11y_tree", A11Y_TREE)
@@ -628,6 +629,7 @@ class MobilerunContentProvider : ContentProvider() {
             addURI(AUTHORITY, "cloud/status", CLOUD_STATUS)
             addURI(AUTHORITY, "cloud/tasks/launch", CLOUD_TASKS_LAUNCH)
             addURI(AUTHORITY, "stream_session_limit", STREAM_SESSION_LIMIT)
+            addURI(AUTHORITY, "target_display", TARGET_DISPLAY)
         }
     }
 
@@ -850,6 +852,13 @@ class MobilerunContentProvider : ContentProvider() {
 
         if (match == CONFIGURE_REVERSE_CONNECTION) {
             return responseToResultUri(handleConfigureReverseConnectionInsert(values))
+        }
+
+        if (match == TARGET_DISPLAY) {
+            // Personal-agent patch: display_id >= 1 targets a hidden display; anything else clears it.
+            val displayId = values?.getAsInteger("display_id")
+            com.mobilerun.portal.core.TargetDisplay.id = displayId?.takeIf { it >= 1 }
+            return responseToResultUri(ApiResponse.Success("target_display=${com.mobilerun.portal.core.TargetDisplay.id ?: "none"}"))
         }
 
         if (match == SET_NO_A11Y_MODE) {

@@ -2,6 +2,7 @@ package com.mobilerun.portal.service
 
 import android.content.ContentValues
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import com.mobilerun.portal.api.ApiHandler
 import com.mobilerun.portal.api.ApiResponse
@@ -13,6 +14,7 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,10 +41,13 @@ class SocketServer(
         private const val HTTP_STATUS_UNAUTHORIZED = 401
         private const val AUTHORIZATION_HEADER_PREFIX = "Authorization:"
         private const val BEARER_PREFIX = "Bearer "
+        private const val PRIVATE_INPUT_PATH = "/private_input"
+        private const val PRIVATE_INPUT_MAX_BYTES = 32_768
         private const val POST_BODY_BUFFER_SIZE = 1024
         private const val UNAUTHORIZED = "Unauthorized"
     }
 
+    private val traceBudget = ProbeLogBudget()
     private var serverSocket: ServerSocket? = null
     private var isRunning = AtomicBoolean(false)
     private var executorService: ExecutorService? = null
@@ -118,11 +123,12 @@ class SocketServer(
                 } catch (e: java.net.SocketTimeoutException) {
                     continue // periodic wake to re-check isRunning
                 }
+                val receivedAt = SystemClock.elapsedRealtime()
                 // Bound per-request reads so a stuck client/handler can't own a
                 // worker forever.
                 try { clientSocket.soTimeout = CLIENT_SOCKET_TIMEOUT_MS } catch (_: Exception) {}
                 try {
-                    executorService?.submit { handleClient(clientSocket) }
+                    executorService?.submit { handleClient(clientSocket, receivedAt) }
                 } catch (e: java.util.concurrent.RejectedExecutionException) {
                     // Pool + queue full: fail fast with 503 instead of blocking.
                     Log.w(TAG, "handler pool saturated; rejecting request with 503")
@@ -147,7 +153,8 @@ class SocketServer(
         }
     }
 
-    private fun handleClient(clientSocket: Socket) {
+    private fun handleClient(clientSocket: Socket, receivedAt: Long) {
+        val workerAt = SystemClock.elapsedRealtime()
         try {
             clientSocket.use { socket ->
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
@@ -164,8 +171,15 @@ class SocketServer(
 
                 val method = parts[0]
                 val path = parts[1]
+                val privateInput = path.substringBefore('?') == PRIVATE_INPUT_PATH
 
                 var authToken: String? = null
+                var bearer: String? = null
+                var authHeaders = 0
+                var requestIdHeaders = 0
+                var requestId: String? = null
+                var lengthHeaders = 0
+                var transferEncoding = false
 
                 // Consume headers
                 var line = reader.readLine()
@@ -173,22 +187,59 @@ class SocketServer(
                 
                 while (!line.isNullOrEmpty()) {
                     if (line.startsWith(AUTHORIZATION_HEADER_PREFIX, ignoreCase = true)) {
-                        authToken = line.substring(14).trim().removePrefix(BEARER_PREFIX).trim()
+                        val value = line.substring(AUTHORIZATION_HEADER_PREFIX.length).trim()
+                        authToken = value.removePrefix(BEARER_PREFIX).trim()
+                        bearer = value.takeIf { it.startsWith(BEARER_PREFIX, ignoreCase = true) }
+                            ?.substring(BEARER_PREFIX.length)?.trim()
+                        authHeaders++
+                    } else if (line.startsWith("X-Request-ID:", ignoreCase = true)) {
+                        requestIdHeaders++
+                        if (line.length <= 64) requestId = line.substringAfter(':').trim()
                     } else if (line.startsWith("Content-Length:", ignoreCase = true)) {
                         contentLength = line.substring(15).trim().toIntOrNull() ?: 0
+                        lengthHeaders++
+                    } else if (line.startsWith("Transfer-Encoding:", ignoreCase = true)) {
+                        transferEncoding = true
                     }
                     line = reader.readLine()
                 }
 
-                // Validate Auth Token (Skip for ping, but safer to require for all because of ping attacks)
-                // For now, /ping without auth for easier connectivity checks
-                if (path != "/ping" && authToken != configManager.authToken) {
-                    sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                if (privateInput) {
+                    val token = configManager.authToken
+                    if (authHeaders != 1 || bearer.isNullOrEmpty() || token.isEmpty() ||
+                        !MessageDigest.isEqual(bearer.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                        return
+                    }
+                    if (path != PRIVATE_INPUT_PATH || method != "POST" || lengthHeaders != 1 || transferEncoding) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                        return
+                    }
+                    handlePrivateInput(reader, outputStream, contentLength)
                     return
                 }
 
+                // Keep the existing unauthenticated liveness probe.
+                val endpoint = path.substringBefore('?')
+                val expectedToken = configManager.authToken
+                if ((path != "/ping" && authToken != expectedToken) ||
+                    (endpoint == "/device_status" && (authHeaders != 1 || expectedToken.isEmpty()))) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                    return
+                }
                 when (method) {
-                    "GET" -> handleGetRequest(path, outputStream)
+                    "GET" -> {
+                        val trace = ProbeTrace.create(
+                            endpoint, requestId.takeIf { requestIdHeaders == 1 }, expectedToken, authToken,
+                            receivedAt, workerAt, SystemClock.elapsedRealtime(), traceBudget,
+                        )
+                        try {
+                            if (trace?.logEnabled == true) Log.i(TAG, trace.startLine())
+                            handleGetRequest(path, outputStream, trace)
+                        } finally {
+                            if (trace?.logEnabled == true) Log.i(TAG, trace.finishLine(SystemClock.elapsedRealtime()))
+                        }
+                    }
                     "POST" -> {
                         handlePostRequest(path, reader, outputStream, contentLength)
                     }
@@ -203,7 +254,31 @@ class SocketServer(
         }
     }
 
-    private fun handleGetRequest(path: String, outputStream: OutputStream) {
+    private fun handlePrivateInput(reader: BufferedReader, outputStream: OutputStream, contentLength: Int) {
+        // The private bridge escapes Unicode, so characters and wire bytes have equal lengths.
+        // Do not pass this body or its decoder errors to the shared dispatcher or logger.
+        val response = try {
+            require(contentLength in 1..PRIVATE_INPUT_MAX_BYTES)
+            val body = CharArray(contentLength)
+            try {
+                var read = 0
+                while (read < body.size) {
+                    val n = reader.read(body, read, body.size - read)
+                    require(n > 0)
+                    read += n
+                }
+                require(body.all { it.code < 128 })
+                PrivateInputEndpoint.handle(JSONObject(String(body)))
+            } finally {
+                body.fill('\u0000')
+            }
+        } catch (_: Exception) {
+            JSONObject().put("status", "manual")
+        }
+        sendHttpResponse(outputStream, response.toString())
+    }
+
+    private fun handleGetRequest(path: String, outputStream: OutputStream, trace: ProbeTrace?) {
         try {
             // Special handling for legacy endpoints that map to dispatcher
             // This project reuses dispatcher for everything now
@@ -235,6 +310,7 @@ class SocketServer(
                 path.startsWith("/a11y_tree") -> apiHandler.getTree()
                 path.startsWith("/state_full") -> apiHandler.getStateFull(parseFilterParam(path))
                 path.startsWith("/state") -> apiHandler.getState()
+                path.substringBefore('?') == "/device_status" -> apiHandler.getDeviceStatus()
                 path.startsWith("/phone_state") -> apiHandler.getPhoneState()
                 path.startsWith("/version") -> apiHandler.getVersion()
                 path.startsWith("/packages") -> apiHandler.getPackages()
@@ -244,12 +320,13 @@ class SocketServer(
             if (response is ApiResponse.Binary) {
                 sendBinaryResponse(outputStream, response.data, "image/png")
             } else {
-                sendHttpResponse(outputStream, response.toJson())
+                sendHttpResponse(outputStream, response.toJson(), trace)
             }
         } catch (e: Exception) {
             sendHttpResponse(
                 outputStream,
                 ApiResponse.Error("Internal server error: ${e.message}").toJson(),
+                trace,
             )
         }
     }
@@ -364,10 +441,11 @@ class SocketServer(
         return !queryString.contains("filter=false")
     }
 
-    private fun sendHttpResponse(outputStream: OutputStream, response: String) {
+    private fun sendHttpResponse(outputStream: OutputStream, response: String, trace: ProbeTrace? = null) {
         try {
             val responseBytes = response.toByteArray(Charsets.UTF_8)
             val headers = "HTTP/1.1 $HTTP_STATUS_OK $HTTP_REASON_OK\r\n" +
+                    (trace?.responseHeaders(SystemClock.elapsedRealtime()) ?: "") +
                     "Content-Type: application/json\r\n" +
                     "Content-Length: ${responseBytes.size}\r\n" +
                     "Access-Control-Allow-Origin: *\r\n" +

@@ -23,6 +23,7 @@ internal object AccessibilityRootResolver {
     )
 
     fun resolve(service: MobilerunAccessibilityService): List<RootCandidate> {
+        TargetDisplay.id?.let { return resolveOnDisplay(service, it) }
         val activeRoot = readActiveRoot(service)
         val activeWindowId = activeRoot?.let(::readWindowId) ?: UNDEFINED_WINDOW_ID
         val windows = readWindows(service)
@@ -117,6 +118,41 @@ internal object AccessibilityRootResolver {
         } finally {
             windows.forEach(::recycleWindow)
         }
+    }
+
+    /**
+     * Application windows on one display only, topmost first. Never falls back to the focused
+     * display: an empty result means "nothing readable there", which callers must treat as a stop.
+     */
+    fun resolveOnDisplay(service: MobilerunAccessibilityService, displayId: Int): List<RootCandidate> {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return emptyList()
+        val windows = try {
+            service.windowsOnAllDisplays.get(displayId)
+        } catch (e: RuntimeException) {
+            logFailure("Unable to read windows on display $displayId", e)
+            null
+        } ?: return emptyList()
+        val candidates = mutableListOf<RootCandidate>()
+        try {
+            windows.mapNotNull(::describeWindow)
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+                .forEach { descriptor ->
+                    val root = readWindowRoot(descriptor) ?: return@forEach
+                    candidates += RootCandidate(root, descriptor.id, descriptor.layer)
+                }
+        } finally {
+            windows.forEach(::recycleWindow)
+        }
+        return candidates
+    }
+
+    /** Topmost application root on the target display, or null. Caller recycles it. */
+    fun targetRoot(service: MobilerunAccessibilityService): AccessibilityNodeInfo? {
+        val displayId = TargetDisplay.id ?: return null
+        val candidates = resolveOnDisplay(service, displayId)
+        candidates.drop(1).forEach { runCatching { it.root.recycle() } }
+        return candidates.firstOrNull()?.root
     }
 
     private fun readActiveRoot(
