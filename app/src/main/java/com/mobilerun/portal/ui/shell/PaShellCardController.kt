@@ -10,9 +10,12 @@ import android.os.Build
 import android.provider.Settings
 import android.view.View
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.mobilerun.portal.R
+import com.mobilerun.portal.call.PortalCallRoleHelper
 import com.mobilerun.portal.databinding.CardPaShellAccessBinding
 import com.mobilerun.portal.shell.PortalPairingService
 import com.mobilerun.portal.shell.PortalShellClient
@@ -33,6 +36,7 @@ class PaShellCardController(
     private var manualExpanded = false
     private var receiverRegistered = false
     private var busy = false
+    private var dialerRoleLauncher: ActivityResultLauncher<Intent>? = null
 
     private val stateChangedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -43,11 +47,18 @@ class PaShellCardController(
     }
 
     fun bind() {
+        dialerRoleLauncher = runCatching {
+            activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                refreshStatus()
+            }
+        }.getOrNull()
         binding.btnPaShellWirelessPair.setOnClickListener { startWirelessPairingFlow() }
         binding.btnPaShellRefresh.setOnClickListener { ensureOrRefreshShell() }
         binding.btnPaShellToggleManual.setOnClickListener { toggleManualSection() }
         binding.btnPaShellManualSubmit.setOnClickListener { submitManualPairing() }
+        binding.btnPaCallRole.setOnClickListener { handleCallRoleButtonClick() }
         updateManualVisibility()
+        refreshCallRoleUi(PortalCallRoleHelper.isDefaultDialer(activity))
     }
 
     fun onStart() {
@@ -86,9 +97,11 @@ class PaShellCardController(
             val vd = ping?.optJSONObject("virtualDisplay")
             val vdActive = vd?.optBoolean("active") == true
             val vdDisplayId = if (vdActive && !vd!!.isNull("displayId")) vd.optInt("displayId") else null
+            val defaultDialer = runCatching { PortalCallRoleHelper.isDefaultDialer(activity) }.getOrDefault(false)
 
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                refreshCallRoleUi(defaultDialer)
                 when {
                     running -> {
                         binding.textPaShellStatus.text = activity.getString(R.string.pa_shell_status_running)
@@ -248,5 +261,53 @@ class PaShellCardController(
     private fun showDetail(text: String) {
         binding.textPaShellDetail.text = text
         binding.textPaShellDetail.visibility = View.VISIBLE
+    }
+
+    private fun refreshCallRoleUi(isDefaultDialer: Boolean) {
+        if (isDefaultDialer) {
+            binding.textPaCallStatus.text = activity.getString(R.string.pa_call_status_enabled)
+            binding.textPaCallStatus.setTextColor(
+                ContextCompat.getColor(activity, R.color.mobilerun_success),
+            )
+            binding.btnPaCallRole.text = activity.getString(R.string.pa_call_manage_role_button)
+        } else {
+            binding.textPaCallStatus.text = activity.getString(R.string.pa_call_status_disabled)
+            binding.textPaCallStatus.setTextColor(
+                ContextCompat.getColor(activity, R.color.text_gray),
+            )
+            binding.btnPaCallRole.text = activity.getString(R.string.pa_call_request_role_button)
+        }
+    }
+
+    private fun handleCallRoleButtonClick() {
+        val isDefault = runCatching { PortalCallRoleHelper.isDefaultDialer(activity) }.getOrDefault(false)
+        if (isDefault) {
+            val manageIntent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+            val launched = runCatching {
+                activity.startActivity(manageIntent)
+                true
+            }.getOrDefault(false)
+            if (!launched) {
+                Toast.makeText(activity, activity.getString(R.string.pa_call_role_unavailable), Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        val intent = PortalCallRoleHelper.createRequestDefaultDialerIntent(activity)
+        if (intent == null) {
+            Toast.makeText(activity, activity.getString(R.string.pa_call_role_unavailable), Toast.LENGTH_LONG).show()
+            return
+        }
+        val launcher = dialerRoleLauncher
+        val launched = runCatching {
+            if (launcher != null) {
+                launcher.launch(intent)
+            } else {
+                activity.startActivity(intent)
+            }
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            Toast.makeText(activity, activity.getString(R.string.pa_call_role_unavailable), Toast.LENGTH_LONG).show()
+        }
     }
 }

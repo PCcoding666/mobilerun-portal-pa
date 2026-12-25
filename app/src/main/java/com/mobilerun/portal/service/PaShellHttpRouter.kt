@@ -25,6 +25,9 @@ interface PaShellBridge {
     fun vdScreenshot(): JSONObject?
     fun vdHandover(packageName: String): JSONObject?
     fun vdClose(): JSONObject?
+    fun callAudioStart(): JSONObject? = null
+    fun callAudioStop(): JSONObject? = null
+    fun callAudioStatus(): JSONObject? = null
 }
 
 class AndroidPaShellBridge(private val context: Context) : PaShellBridge {
@@ -53,6 +56,12 @@ class AndroidPaShellBridge(private val context: Context) : PaShellBridge {
     override fun vdHandover(packageName: String): JSONObject? = client().vdHandover(packageName)
 
     override fun vdClose(): JSONObject? = client().vdClose()
+
+    override fun callAudioStart(): JSONObject? = client().callAudioStart()
+
+    override fun callAudioStop(): JSONObject? = client().callAudioStop()
+
+    override fun callAudioStatus(): JSONObject? = client().callAudioStatus()
 }
 
 data class HttpWireResponse(

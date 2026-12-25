@@ -6,28 +6,48 @@ import android.os.SystemClock
 import android.util.Log
 import com.mobilerun.portal.api.ApiHandler
 import com.mobilerun.portal.api.ApiResponse
+import com.mobilerun.portal.call.AndroidCallPlatformBridge
+import com.mobilerun.portal.call.PortalCallController
 import org.json.JSONObject
 import com.mobilerun.portal.config.ConfigManager
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class SocketServer(
     private val apiHandler: ApiHandler,
     private val configManager: ConfigManager,
     private val actionDispatcher: ActionDispatcher,
     paShellRouter: PaShellHttpRouter? = null,
+    paCallController: PortalCallController? = null,
+    paShellBridge: PaShellBridge? = null,
 ) {
-    private val paShellRouter: PaShellHttpRouter by lazy {
-        paShellRouter ?: PaShellHttpRouter(AndroidPaShellBridge(apiHandler.applicationContext))
+    private val resolvedShellBridge: PaShellBridge by lazy {
+        paShellBridge ?: AndroidPaShellBridge(apiHandler.applicationContext)
     }
+    private val paShellRouter: PaShellHttpRouter by lazy {
+        paShellRouter ?: PaShellHttpRouter(resolvedShellBridge)
+    }
+    private val resolvedCallController: PortalCallController by lazy {
+        paCallController ?: PortalCallController(AndroidCallPlatformBridge(apiHandler.applicationContext))
+    }
+    private val paCallRouter: PaCallHttpRouter by lazy {
+        PaCallHttpRouter(resolvedCallController, resolvedShellBridge)
+    }
+    private val activeCallWsSessions = Collections.newSetFromMap(
+        ConcurrentHashMap<PaCallWebSocketSession, Boolean>(),
+    )
+    private val callWsThreadCounter = AtomicInteger(0)
     companion object {
         private const val TAG = "MobilerunSocketServer"
         private const val DEFAULT_PORT = 8080
@@ -106,6 +126,10 @@ class SocketServer(
         isRunning.set(false)
 
         try {
+            for (session in activeCallWsSessions.toList()) {
+                runCatching { session.close() }
+            }
+            activeCallWsSessions.clear()
             serverSocket?.close()
             acceptorThread?.interrupt()
             acceptorThread = null
@@ -160,167 +184,247 @@ class SocketServer(
 
     private fun handleClient(clientSocket: Socket, receivedAt: Long) {
         val workerAt = SystemClock.elapsedRealtime()
+        var closeSocket = true
         try {
-            clientSocket.use { socket ->
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                val outputStream = socket.getOutputStream()
+            val inputStream = BufferedInputStream(clientSocket.getInputStream())
+            val outputStream = clientSocket.getOutputStream()
 
-                val requestLine = reader.readLine()
-                if (requestLine == null) return
+            val requestLine = readHttpHeaderLine(inputStream) ?: return
 
-                val parts = requestLine.split(" ")
-                if (parts.size < 2) {
-                    sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
-                    return
+            val parts = requestLine.split(" ")
+            if (parts.size < 2) {
+                sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                return
+            }
+
+            val method = parts[0]
+            val path = parts[1]
+            val privateInput = path.substringBefore('?') == PRIVATE_INPUT_PATH
+
+            var authToken: String? = null
+            var bearer: String? = null
+            var authHeaders = 0
+            var requestIdHeaders = 0
+            var requestId: String? = null
+            var lengthHeaders = 0
+            var transferEncoding = false
+            var upgradeHeader: String? = null
+            var connectionHeader: String? = null
+            var wsKeyHeader: String? = null
+            var wsVersionHeader: String? = null
+
+            // Consume headers
+            var line = readHttpHeaderLine(inputStream)
+            var contentLength = 0
+
+            while (!line.isNullOrEmpty()) {
+                if (line.startsWith(AUTHORIZATION_HEADER_PREFIX, ignoreCase = true)) {
+                    val value = line.substring(AUTHORIZATION_HEADER_PREFIX.length).trim()
+                    authToken = value.removePrefix(BEARER_PREFIX).trim()
+                    bearer = value.takeIf { it.startsWith(BEARER_PREFIX, ignoreCase = true) }
+                        ?.substring(BEARER_PREFIX.length)?.trim()
+                    authHeaders++
+                } else if (line.startsWith("X-Request-ID:", ignoreCase = true)) {
+                    requestIdHeaders++
+                    if (line.length <= 64) requestId = line.substringAfter(':').trim()
+                } else if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                    contentLength = line.substring(15).trim().toIntOrNull() ?: 0
+                    lengthHeaders++
+                } else if (line.startsWith("Transfer-Encoding:", ignoreCase = true)) {
+                    transferEncoding = true
+                } else if (line.startsWith("Upgrade:", ignoreCase = true)) {
+                    upgradeHeader = line.substringAfter(':').trim()
+                } else if (line.startsWith("Connection:", ignoreCase = true)) {
+                    connectionHeader = line.substringAfter(':').trim()
+                } else if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                    wsKeyHeader = line.substringAfter(':').trim()
+                } else if (line.startsWith("Sec-WebSocket-Version:", ignoreCase = true)) {
+                    wsVersionHeader = line.substringAfter(':').trim()
                 }
+                line = readHttpHeaderLine(inputStream)
+            }
 
-                val method = parts[0]
-                val path = parts[1]
-                val privateInput = path.substringBefore('?') == PRIVATE_INPUT_PATH
-
-                var authToken: String? = null
-                var bearer: String? = null
-                var authHeaders = 0
-                var requestIdHeaders = 0
-                var requestId: String? = null
-                var lengthHeaders = 0
-                var transferEncoding = false
-
-                // Consume headers
-                var line = reader.readLine()
-                var contentLength = 0
-                
-                while (!line.isNullOrEmpty()) {
-                    if (line.startsWith(AUTHORIZATION_HEADER_PREFIX, ignoreCase = true)) {
-                        val value = line.substring(AUTHORIZATION_HEADER_PREFIX.length).trim()
-                        authToken = value.removePrefix(BEARER_PREFIX).trim()
-                        bearer = value.takeIf { it.startsWith(BEARER_PREFIX, ignoreCase = true) }
-                            ?.substring(BEARER_PREFIX.length)?.trim()
-                        authHeaders++
-                    } else if (line.startsWith("X-Request-ID:", ignoreCase = true)) {
-                        requestIdHeaders++
-                        if (line.length <= 64) requestId = line.substringAfter(':').trim()
-                    } else if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                        contentLength = line.substring(15).trim().toIntOrNull() ?: 0
-                        lengthHeaders++
-                    } else if (line.startsWith("Transfer-Encoding:", ignoreCase = true)) {
-                        transferEncoding = true
-                    }
-                    line = reader.readLine()
-                }
-
-                if (privateInput) {
-                    val token = configManager.authToken
-                    if (authHeaders != 1 || bearer.isNullOrEmpty() || token.isEmpty() ||
-                        !MessageDigest.isEqual(bearer.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
-                        return
-                    }
-                    if (path != PRIVATE_INPUT_PATH || method != "POST" || lengthHeaders != 1 || transferEncoding) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
-                        return
-                    }
-                    handlePrivateInput(reader, outputStream, contentLength)
-                    return
-                }
-
-                // Keep the existing unauthenticated liveness probe.
-                val endpoint = path.substringBefore('?')
-                val expectedToken = configManager.authToken
-                if ((path != "/ping" && authToken != expectedToken) ||
-                    (endpoint == "/device_status" && (authHeaders != 1 || expectedToken.isEmpty()))) {
+            if (privateInput) {
+                val token = configManager.authToken
+                if (authHeaders != 1 || bearer.isNullOrEmpty() || token.isEmpty() ||
+                    !MessageDigest.isEqual(bearer.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))) {
                     sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
                     return
                 }
-                if (endpoint == LiveState.PATH) {
-                    if (authHeaders != 1 || bearer.isNullOrEmpty() || bearer != expectedToken) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
-                        return
-                    }
-                    val display = LiveState.display(path)
-                    if (display == null || method != "GET" || transferEncoding || contentLength != 0) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
-                        return
-                    }
-                    sendLiveState(outputStream, display)
+                if (path != PRIVATE_INPUT_PATH || method != "POST" || lengthHeaders != 1 || transferEncoding) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
                     return
                 }
-                if (PaShellHttpRouter.matches(endpoint)) {
-                    if (authHeaders != 1 || bearer.isNullOrEmpty() || expectedToken.isEmpty() ||
-                        !MessageDigest.isEqual(
-                            bearer.toByteArray(Charsets.UTF_8),
-                            expectedToken.toByteArray(Charsets.UTF_8),
-                        )
-                    ) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
-                        return
-                    }
-                    if (transferEncoding || lengthHeaders > 1 || contentLength < 0 ||
-                        contentLength > PaShellHttpRouter.MAX_BODY_BYTES
-                    ) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
-                        return
-                    }
-                    if (method == "GET" && contentLength != 0) {
-                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
-                        return
-                    }
-                    val bodyText = if (contentLength > 0) {
-                        readRequestBody(reader, contentLength)
-                            ?: run {
-                                sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
-                                return
-                            }
-                    } else {
-                        ""
-                    }
-                    sendWireResponse(outputStream, paShellRouter.handle(method, endpoint, bodyText))
+                handlePrivateInput(inputStream, outputStream, contentLength)
+                return
+            }
+
+            // Keep the existing unauthenticated liveness probe.
+            val endpoint = path.substringBefore('?')
+            val expectedToken = configManager.authToken
+            if ((path != "/ping" && authToken != expectedToken) ||
+                (endpoint == "/device_status" && (authHeaders != 1 || expectedToken.isEmpty()))) {
+                sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                return
+            }
+            if (endpoint == LiveState.PATH) {
+                if (authHeaders != 1 || bearer.isNullOrEmpty() || bearer != expectedToken) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
                     return
                 }
-                when (method) {
-                    "GET" -> {
-                        val trace = ProbeTrace.create(
-                            endpoint, requestId.takeIf { requestIdHeaders == 1 }, expectedToken, authToken,
-                            receivedAt, workerAt, SystemClock.elapsedRealtime(), traceBudget,
-                        )
-                        try {
-                            if (trace?.logEnabled == true) Log.i(TAG, trace.startLine())
-                            handleGetRequest(path, outputStream, trace)
-                        } finally {
-                            if (trace?.logEnabled == true) Log.i(TAG, trace.finishLine(SystemClock.elapsedRealtime()))
+                val display = LiveState.display(path)
+                if (display == null || method != "GET" || transferEncoding || contentLength != 0) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                    return
+                }
+                sendLiveState(outputStream, display)
+                return
+            }
+            if (PaCallHttpRouter.matchesWs(endpoint)) {
+                if (!hasStrictBearerAuth(authHeaders, bearer, expectedToken)) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                    return
+                }
+                val validUpgrade = method == "GET" &&
+                    upgradeHeader.equals("websocket", ignoreCase = true) &&
+                    connectionHeader?.split(",")?.any { it.trim().equals("upgrade", ignoreCase = true) } == true &&
+                    !wsKeyHeader.isNullOrBlank() &&
+                    (wsVersionHeader == null || wsVersionHeader == "13")
+                if (!validUpgrade) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                    return
+                }
+                Rfc6455WebSocketConnection.writeHandshakeResponse(outputStream, wsKeyHeader!!)
+                try {
+                    clientSocket.soTimeout = 0
+                    clientSocket.tcpNoDelay = true
+                } catch (_: Exception) {}
+                val wsConn = Rfc6455WebSocketConnection(inputStream, outputStream)
+                val session = PaCallWebSocketSession(
+                    socket = clientSocket,
+                    ws = wsConn,
+                    controller = resolvedCallController,
+                    shellBridge = resolvedShellBridge,
+                    onClosed = { activeCallWsSessions.remove(it) },
+                )
+                activeCallWsSessions.add(session)
+                closeSocket = false
+                Thread(
+                    { session.runSession() },
+                    "pa-call-ws-${callWsThreadCounter.incrementAndGet()}",
+                ).apply {
+                    isDaemon = true
+                    start()
+                }
+                return
+            }
+            if (PaShellHttpRouter.matches(endpoint) || PaCallHttpRouter.matchesHttp(endpoint)) {
+                if (!hasStrictBearerAuth(authHeaders, bearer, expectedToken)) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                    return
+                }
+                if (transferEncoding || lengthHeaders > 1 || contentLength < 0 ||
+                    contentLength > PaShellHttpRouter.MAX_BODY_BYTES
+                ) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                    return
+                }
+                if (method == "GET" && contentLength != 0) {
+                    sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                    return
+                }
+                val bodyText = if (contentLength > 0) {
+                    readRequestBody(inputStream, contentLength)
+                        ?: run {
+                            sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                            return
                         }
-                    }
-                    "POST" -> {
-                        handlePostRequest(path, reader, outputStream, contentLength)
-                    }
-                    else -> sendHttpResponse(
-                        outputStream,
-                        ApiResponse.Error("Method not allowed: $method").toJson(),
-                    )
+                } else {
+                    ""
                 }
+                val response = if (PaCallHttpRouter.matchesHttp(endpoint)) {
+                    paCallRouter.handle(method, endpoint, bodyText)
+                } else {
+                    paShellRouter.handle(method, endpoint, bodyText)
+                }
+                sendWireResponse(outputStream, response)
+                return
+            }
+            when (method) {
+                "GET" -> {
+                    val trace = ProbeTrace.create(
+                        endpoint, requestId.takeIf { requestIdHeaders == 1 }, expectedToken, authToken,
+                        receivedAt, workerAt, SystemClock.elapsedRealtime(), traceBudget,
+                    )
+                    try {
+                        if (trace?.logEnabled == true) Log.i(TAG, trace.startLine())
+                        handleGetRequest(path, outputStream, trace)
+                    } finally {
+                        if (trace?.logEnabled == true) Log.i(TAG, trace.finishLine(SystemClock.elapsedRealtime()))
+                    }
+                }
+                "POST" -> {
+                    handlePostRequest(path, inputStream, outputStream, contentLength)
+                }
+                else -> sendHttpResponse(
+                    outputStream,
+                    ApiResponse.Error("Method not allowed: $method").toJson(),
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error handling client", e)
+        } finally {
+            if (closeSocket) {
+                try {
+                    clientSocket.close()
+                } catch (_: Exception) {}
+            }
         }
     }
 
-    private fun handlePrivateInput(reader: BufferedReader, outputStream: OutputStream, contentLength: Int) {
+    private fun hasStrictBearerAuth(authHeaders: Int, bearer: String?, expectedToken: String): Boolean {
+        if (authHeaders != 1 || bearer.isNullOrEmpty() || expectedToken.isEmpty()) return false
+        return MessageDigest.isEqual(
+            bearer.toByteArray(Charsets.UTF_8),
+            expectedToken.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    private fun readHttpHeaderLine(input: InputStream, maxLength: Int = 8192): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = input.read()
+            if (b < 0) {
+                return if (sb.isEmpty()) null else sb.toString()
+            }
+            if (b == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') {
+                    sb.setLength(sb.length - 1)
+                }
+                return sb.toString()
+            }
+            if (sb.length >= maxLength) return null
+            sb.append(b.toChar())
+        }
+    }
+
+    private fun handlePrivateInput(input: InputStream, outputStream: OutputStream, contentLength: Int) {
         // The private bridge escapes Unicode, so characters and wire bytes have equal lengths.
         // Do not pass this body or its decoder errors to the shared dispatcher or logger.
         val response = try {
             require(contentLength in 1..PRIVATE_INPUT_MAX_BYTES)
-            val body = CharArray(contentLength)
+            val body = ByteArray(contentLength)
             try {
                 var read = 0
                 while (read < body.size) {
-                    val n = reader.read(body, read, body.size - read)
+                    val n = input.read(body, read, body.size - read)
                     require(n > 0)
                     read += n
                 }
-                require(body.all { it.code < 128 })
-                PrivateInputEndpoint.handle(JSONObject(String(body)))
+                require(body.all { (it.toInt() and 0xFF) < 128 })
+                PrivateInputEndpoint.handle(JSONObject(String(body, Charsets.US_ASCII)))
             } finally {
-                body.fill('\u0000')
+                body.fill(0)
             }
         } catch (_: Exception) {
             JSONObject().put("status", "manual")
@@ -383,25 +487,19 @@ class SocketServer(
 
     private fun handlePostRequest(
         path: String,
-        reader: BufferedReader,
+        input: InputStream,
         outputStream: OutputStream,
         contentLength: Int,
     ) {
         try {
-            val postData = StringBuilder()
-            val charBuffer = CharArray(POST_BODY_BUFFER_SIZE)
-            var totalRead = 0
-            
-            while (totalRead < contentLength) {
-                val toRead = minOf(charBuffer.size, contentLength - totalRead)
-                val read = reader.read(charBuffer, 0, toRead)
-                if (read == -1) break 
-                postData.append(charBuffer, 0, read)
-                totalRead += read
+            val postData = if (contentLength > 0) {
+                readRequestBody(input, contentLength).orEmpty()
+            } else {
+                ""
             }
 
             // Convert ContentValues to JSONObject for Dispatcher
-            val values = parsePostData(postData.toString())
+            val values = parsePostData(postData)
             val params = JSONObject()
             values.keySet().forEach { key ->
                 val value = values.get(key)
@@ -532,18 +630,15 @@ class SocketServer(
         }
     }
 
-    private fun readRequestBody(reader: BufferedReader, contentLength: Int): String? {
-        val sb = StringBuilder(contentLength)
-        val buffer = CharArray(minOf(POST_BODY_BUFFER_SIZE, contentLength))
+    private fun readRequestBody(input: InputStream, contentLength: Int): String? {
+        val bytes = ByteArray(contentLength)
         var total = 0
         while (total < contentLength) {
-            val toRead = minOf(buffer.size, contentLength - total)
-            val n = reader.read(buffer, 0, toRead)
+            val n = input.read(bytes, total, contentLength - total)
             if (n <= 0) return null
-            sb.append(buffer, 0, n)
             total += n
         }
-        return sb.toString()
+        return String(bytes, Charsets.UTF_8)
     }
 
     private fun sendWireResponse(outputStream: OutputStream, response: HttpWireResponse) {

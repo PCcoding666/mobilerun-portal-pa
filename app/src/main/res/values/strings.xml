@@ -353,4 +353,13 @@
     <string name="pa_shell_toast_need_pair">请先完成无线调试配对</string>
     <string name="pa_shell_toast_needs_wifi">请连接 Wi-Fi 并开启无线调试后重试</string>
     <string name="pa_shell_toast_failed">启动失败：%1$s</string>
+
+    <!-- PA Optional Call Capability (ROLE_DIALER) -->
+    <string name="pa_call_section_title">PA 通话能力（可选 · 需设为默认电话应用）</string>
+    <string name="pa_call_status_enabled">状态：已开启 · 默认电话应用（可免蓝牙静默双向通话）</string>
+    <string name="pa_call_status_disabled">状态：未开启（不影响虚拟屏与无障碍）</string>
+    <string name="pa_call_optional_hint">不开启不影响虚拟屏；开启后可免蓝牙静默双向通话</string>
+    <string name="pa_call_request_role_button">申请设为默认电话应用（开启通话）</string>
+    <string name="pa_call_manage_role_button">已开启 · 打开默认应用设置（可随时切回）</string>
+    <string name="pa_call_role_unavailable">当前系统无法拉起默认电话应用设置</string>
 </resources>

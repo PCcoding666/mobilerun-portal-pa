@@ -89,6 +89,15 @@ class PortalShellClient internal constructor(
     fun vdClose(): JSONObject? =
         request(JSONObject().put("op", "vd_close"), readTimeoutMs = 15_000)
 
+    fun callAudioStart(): JSONObject? =
+        request(JSONObject().put("op", CallAudioCommandHandler.OP_START), readTimeoutMs = 10_000)
+
+    fun callAudioStop(): JSONObject? =
+        request(JSONObject().put("op", CallAudioCommandHandler.OP_STOP), readTimeoutMs = 10_000)
+
+    fun callAudioStatus(): JSONObject? =
+        request(JSONObject().put("op", CallAudioCommandHandler.OP_STATUS), readTimeoutMs = 5_000)
+
     fun request(body: JSONObject, readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS): JSONObject? =
         runCatching {
             Socket().use { socket ->

@@ -186,14 +186,15 @@ object PortalShellServerMain {
 
     /**
      * Central module registration hook.
-     * M3 can register `CallAudioCommandHandler(shellContext)` here without modifying the server loop.
+     * Both virtual display and call-audio share this single `uid 2000` shell server process.
      */
     internal fun createRegistry(
-        @Suppress("UNUSED_PARAMETER") shellContext: Context?,
+        shellContext: Context?,
         apkPath: String?,
     ): ShellCommandRegistry {
         val registry = ShellCommandRegistry()
         registry.register(VirtualDisplayCommandHandler(LocalVirtualDisplayManager(apkPath = apkPath)))
+        registry.register(CallAudioCommandHandler(PortalCallAudioEngine(shellContext = shellContext)))
         return registry
     }
 
