@@ -70,6 +70,11 @@ dependencies {
     implementation(libs.java.websocket)
     implementation(libs.webrtc)
     implementation(libs.okhttp)
+    // Single-APK wireless ADB bootstrap for uid 2000 shell server (zero GMS/ML Kit).
+    implementation(libs.libadb.android)
+    implementation(libs.conscrypt.android)
+    implementation(libs.hiddenapibypass)
+    implementation(libs.bcpkix)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockk)

@@ -13,4 +13,8 @@ object TargetDisplay {
     var id: Int?
         get() = session.display
         set(value) { session = Session(value) }
+
+    fun set(display: Int?) {
+        id = display
+    }
 }

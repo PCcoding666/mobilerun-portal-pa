@@ -570,6 +570,14 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
+                <!-- PA Shell Access (uid 2000 & Local Virtual Display) -->
+                <include
+                    android:id="@+id/card_pa_shell_access"
+                    layout="@layout/card_pa_shell_access"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp" />
+
                 <!-- Connect / Loading / Disconnect Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/btn_connect_cloud"

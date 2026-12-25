@@ -55,6 +55,7 @@ import com.mobilerun.portal.ui.taskprompt.TaskPromptCardController
 import com.mobilerun.portal.ui.taskprompt.TaskDetailsActivity
 import com.mobilerun.portal.ui.taskprompt.TaskHistoryActivity
 import com.mobilerun.portal.ui.settings.SettingsActivity
+import com.mobilerun.portal.ui.shell.PaShellCardController
 import androidx.core.content.ContextCompat
 
 import android.content.BroadcastReceiver
@@ -74,6 +75,7 @@ import androidx.core.net.toUri
 class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var paShellCardController: PaShellCardController
 
     private var responseText: String = ""
 
@@ -156,6 +158,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        paShellCardController = PaShellCardController(this, binding.cardPaShellAccess).apply { bind() }
 
         // Register ConfigChangeListener
         ConfigManager.getInstance(this).addListener(this)
@@ -330,6 +333,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
     }
 
     override fun onDestroy() {
+        paShellCardController.onDestroy()
         unregisterTaskPromptStateReceiver()
         super.onDestroy()
         ConfigManager.getInstance(this).removeListener(this)
@@ -337,6 +341,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     override fun onStart() {
         super.onStart()
+        paShellCardController.onStart()
         registerInstallResultReceiver()
         registerSignatureConflictReceiver()
         registerTaskPromptStateReceiver()
@@ -344,6 +349,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     override fun onResume() {
         super.onResume()
+        paShellCardController.onResume()
         isTaskPromptVisible = true
         // Update the status indicators when app resumes
         updateStatusIndicators()
@@ -359,6 +365,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     override fun onStop() {
         super.onStop()
+        paShellCardController.onStop()
         isTaskPromptVisible = false
         taskPromptPollHandler.removeCallbacks(taskDetailsRetryRunnable)
         unregisterTaskPromptStateReceiver()

@@ -195,6 +195,25 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:text="PA SHELL ACCESS"
+                android:textColor="@color/text_gray"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:paddingHorizontal="24dp"
+                android:paddingVertical="8dp"
+                android:paddingTop="16dp" />
+
+            <include
+                android:id="@+id/card_pa_shell_access"
+                layout="@layout/card_pa_shell_access"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="24dp"
+                android:layout_marginBottom="12dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:text="@string/reverse_connection_header"
                 android:textColor="@color/text_gray"
                 android:textSize="12sp"

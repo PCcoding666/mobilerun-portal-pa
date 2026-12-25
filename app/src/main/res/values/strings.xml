@@ -324,4 +324,33 @@
     <string name="dashboard_sparkline_tooltip">%1$d tasks</string>
     <string name="dashboard_loading">Loading dashboard…</string>
     <string name="dashboard_error">Could not load dashboard data.</string>
+
+    <!-- PA Shell Access (uid 2000 & Local Virtual Display) -->
+    <string name="pa_shell_card_title">PA 免电脑虚拟屏底座（Shell Access）</string>
+    <string name="pa_shell_status_checking">正在检测 uid 2000 状态…</string>
+    <string name="pa_shell_status_unpaired">状态：未配对（需无线调试配对）</string>
+    <string name="pa_shell_status_stopped">状态：已配对 · 未运行</string>
+    <string name="pa_shell_status_running">状态：运行中 · uid 2000</string>
+    <string name="pa_shell_status_starting">正在启动 uid 2000 底座…</string>
+    <string name="pa_shell_status_pairing">正在配对无线调试…</string>
+    <string name="pa_shell_action_ensure">启动/刷新</string>
+    <string name="pa_shell_wireless_pair_button">无线调试配对</string>
+    <string name="pa_shell_hyperos_hint">小米 / HyperOS 提示：若通知栏未看到「Enter code」按钮，请用双指下拉该通知展开（或在系统设置切换原生通知样式），或直接展开下方手动配对。</string>
+    <string name="pa_shell_manual_toggle_show">手动配对（端口 + 6 位码）</string>
+    <string name="pa_shell_manual_toggle_hide">收起手动配对</string>
+    <string name="pa_shell_manual_port_hint">无线调试配对端口（如 37123）</string>
+    <string name="pa_shell_manual_code_hint">6 位配对码</string>
+    <string name="pa_shell_manual_submit">执行手动配对并启动</string>
+    <string name="pa_shell_manual_port_invalid">请输入 1-65535 的配对端口</string>
+    <string name="pa_shell_manual_pair_ready">手动配对成功，uid 2000 底座已就绪</string>
+    <string name="pa_shell_manual_pair_failed">手动配对失败：%1$s</string>
+    <string name="pa_shell_detail_vd_active">本地虚拟屏运行中（displayId=%1$d）</string>
+    <string name="pa_shell_detail_vd_idle">uid 2000 就绪，当前无活跃虚拟屏</string>
+    <string name="pa_shell_detail_paired_stopped">已保存无线调试配对，点击「启动/刷新」拉起 uid 2000 服务</string>
+    <string name="pa_shell_notification_permission_hint">建议先开启通知权限以在通知栏输入配对码，也可使用下方手动配对</string>
+    <string name="pa_shell_pairing_service_failed">配对通知启动失败：%1$s</string>
+    <string name="pa_shell_toast_running">uid 2000 底座服务运行中</string>
+    <string name="pa_shell_toast_need_pair">请先完成无线调试配对</string>
+    <string name="pa_shell_toast_needs_wifi">请连接 Wi-Fi 并开启无线调试后重试</string>
+    <string name="pa_shell_toast_failed">启动失败：%1$s</string>
 </resources>

@@ -33,6 +33,7 @@ import com.mobilerun.portal.taskprompt.PortalBalanceRepository
 import com.mobilerun.portal.taskprompt.PortalCloudClient
 import com.mobilerun.portal.triggers.TriggerRepository
 import com.mobilerun.portal.ui.addWhitespaceStrippingWatcher
+import com.mobilerun.portal.ui.shell.PaShellCardController
 import com.mobilerun.portal.ui.triggers.TriggerRulesActivity
 import com.mobilerun.portal.update.InstallResult
 import com.mobilerun.portal.update.UpdateCheckResult
@@ -45,6 +46,7 @@ class SettingsActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener
 
     private lateinit var configManager: ConfigManager
     private lateinit var binding: ActivitySettingsBinding
+    private lateinit var paShellCardController: PaShellCardController
     private val portalCloudClient = PortalCloudClient()
     private var suppressSocketServerSwitchCallback = false
     private var suppressWebSocketSwitchCallback = false
@@ -104,6 +106,7 @@ class SettingsActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener
         configManager = ConfigManager.getInstance(this)
 
         setupToolbar()
+        paShellCardController = PaShellCardController(this, binding.cardPaShellAccess).apply { bind() }
         setupCreditsSection()
         setupDevMode()
         setupServerSettings()
@@ -125,6 +128,7 @@ class SettingsActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener
 
     override fun onResume() {
         super.onResume()
+        paShellCardController.onResume()
         updatePermissionSwitches()
         syncServerSettingsFromConfig()
         refreshCreditsBalance()
@@ -142,6 +146,7 @@ class SettingsActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener
 
     override fun onStart() {
         super.onStart()
+        paShellCardController.onStart()
         configManager.addListener(this)
         syncServerSettingsFromConfig()
         registerUpdateReceivers()
@@ -149,10 +154,16 @@ class SettingsActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener
 
     override fun onStop() {
         super.onStop()
+        paShellCardController.onStop()
         configManager.removeListener(this)
         commitStreamSessionLimitInput(showError = false)
         persistReverseConnectionInputs()
         unregisterUpdateReceivers()
+    }
+
+    override fun onDestroy() {
+        paShellCardController.onDestroy()
+        super.onDestroy()
     }
 
     private fun setupDevMode() {

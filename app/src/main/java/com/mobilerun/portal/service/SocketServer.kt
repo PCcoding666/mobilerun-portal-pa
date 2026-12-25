@@ -23,7 +23,11 @@ class SocketServer(
     private val apiHandler: ApiHandler,
     private val configManager: ConfigManager,
     private val actionDispatcher: ActionDispatcher,
+    paShellRouter: PaShellHttpRouter? = null,
 ) {
+    private val paShellRouter: PaShellHttpRouter by lazy {
+        paShellRouter ?: PaShellHttpRouter(AndroidPaShellBridge(apiHandler.applicationContext))
+    }
     companion object {
         private const val TAG = "MobilerunSocketServer"
         private const val DEFAULT_PORT = 8080
@@ -75,6 +79,7 @@ class SocketServer(
                 java.util.concurrent.ThreadPoolExecutor.AbortPolicy(),
             )
             serverSocket = ServerSocket(port).apply { soTimeout = ACCEPT_TIMEOUT_MS }
+            this.port = serverSocket!!.localPort
             isRunning.set(true)
 
             // Accept on a DEDICATED thread, never on the handler pool, so handlers
@@ -238,6 +243,38 @@ class SocketServer(
                         return
                     }
                     sendLiveState(outputStream, display)
+                    return
+                }
+                if (PaShellHttpRouter.matches(endpoint)) {
+                    if (authHeaders != 1 || bearer.isNullOrEmpty() || expectedToken.isEmpty() ||
+                        !MessageDigest.isEqual(
+                            bearer.toByteArray(Charsets.UTF_8),
+                            expectedToken.toByteArray(Charsets.UTF_8),
+                        )
+                    ) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_UNAUTHORIZED, UNAUTHORIZED)
+                        return
+                    }
+                    if (transferEncoding || lengthHeaders > 1 || contentLength < 0 ||
+                        contentLength > PaShellHttpRouter.MAX_BODY_BYTES
+                    ) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                        return
+                    }
+                    if (method == "GET" && contentLength != 0) {
+                        sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                        return
+                    }
+                    val bodyText = if (contentLength > 0) {
+                        readRequestBody(reader, contentLength)
+                            ?: run {
+                                sendErrorResponse(outputStream, HTTP_STATUS_BAD_REQUEST, "Bad Request")
+                                return
+                            }
+                    } else {
+                        ""
+                    }
+                    sendWireResponse(outputStream, paShellRouter.handle(method, endpoint, bodyText))
                     return
                 }
                 when (method) {
@@ -492,6 +529,38 @@ class SocketServer(
             outputStream.flush()
         } catch (e: Exception) {
             Log.e(TAG, "Error sending HTTP response", e)
+        }
+    }
+
+    private fun readRequestBody(reader: BufferedReader, contentLength: Int): String? {
+        val sb = StringBuilder(contentLength)
+        val buffer = CharArray(minOf(POST_BODY_BUFFER_SIZE, contentLength))
+        var total = 0
+        while (total < contentLength) {
+            val toRead = minOf(buffer.size, contentLength - total)
+            val n = reader.read(buffer, 0, toRead)
+            if (n <= 0) return null
+            sb.append(buffer, 0, n)
+            total += n
+        }
+        return sb.toString()
+    }
+
+    private fun sendWireResponse(outputStream: OutputStream, response: HttpWireResponse) {
+        try {
+            val headerBuilder = StringBuilder()
+                .append("HTTP/1.1 ").append(response.statusCode).append(' ').append(response.reason).append("\r\n")
+                .append("Content-Type: ").append(response.contentType).append("\r\n")
+                .append("Content-Length: ").append(response.body.size).append("\r\n")
+            for ((name, value) in response.extraHeaders) {
+                headerBuilder.append(name).append(": ").append(value).append("\r\n")
+            }
+            headerBuilder.append("Connection: close\r\n\r\n")
+            outputStream.write(headerBuilder.toString().toByteArray(Charsets.US_ASCII))
+            outputStream.write(response.body)
+            outputStream.flush()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending PA shell HTTP response", e)
         }
     }
 
