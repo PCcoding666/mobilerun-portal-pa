@@ -16,6 +16,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -43,12 +45,28 @@ class PaCallWebSocketSession(
     private var audioOutput: DataOutputStream? = null
     private var audioReaderThread: Thread? = null
     private var audioStartedBySession = false
+    // Dedicated single-thread FIFO dispatcher so Call.Callback notifications delivered on
+    // Android's Main Thread never trigger NetworkOnMainThreadException when writing WS frames.
+    private val eventExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "pa-call-ws-events").apply { isDaemon = true }
+    }
 
     private val callStateListener: (CallSnapshot) -> Unit = { snapshot ->
         if (!closed.get()) {
-            runCatching { ws.sendText(buildCallStateEvent(snapshot).toString()) }
-            if (snapshot.state == CallSnapshot.STATE_ENDED) {
-                stopAudioBridge()
+            val payload = buildCallStateEvent(snapshot).toString()
+            val shouldStopAudio = snapshot.state == CallSnapshot.STATE_ENDED
+            runCatching {
+                eventExecutor.execute {
+                    if (!closed.get()) {
+                        runCatching { ws.sendText(payload) }
+                            .onFailure { err ->
+                                runCatching { Log.w(TAG, "Failed to push call.state over WS: ${err.message}") }
+                            }
+                        if (shouldStopAudio) {
+                            stopAudioBridge()
+                        }
+                    }
+                }
             }
         }
     }
@@ -84,6 +102,7 @@ class PaCallWebSocketSession(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         controller.registry.removeListener(callStateListener)
+        runCatching { eventExecutor.shutdownNow() }
         stopAudioBridge()
         runCatching { ws.sendClose(1000, "") }
         runCatching { socket.close() }

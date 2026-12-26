@@ -10,6 +10,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -156,6 +157,12 @@ class AndroidCallAudioIoFactory(
         if (telephonyDevice != null) {
             routed = track.setPreferredDevice(telephonyDevice)
             deviceType = telephonyDevice.type
+        }
+        runCatching {
+            Log.i(
+                "PortalCallAudio",
+                "AudioTrack created: sampleRate=$sampleRateHz, routedToTelephony=$routed, outputDeviceType=$deviceType",
+            )
         }
 
         return object : CallAudioPlayback {

@@ -41,9 +41,15 @@ class PortalInCallService : InCallService() {
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) {
                 val mappedState = mapTelecomState(state)
-                val updated = PortalCallRegistry.shared.onCallStateChanged(handle, mappedState)
+                val bgActive = if (state == TELECOM_STATE_AUDIO_PROCESSING) true else null
+                val updated = PortalCallRegistry.shared.onCallStateChanged(
+                    handle = handle,
+                    newState = mappedState,
+                    backgroundAudioActive = bgActive,
+                )
                 if (updated != null && updated.silent &&
-                    (mappedState == CallSnapshot.STATE_ACTIVE || mappedState == CallSnapshot.STATE_DIALING)
+                    !updated.backgroundAudioActive &&
+                    (state == Call.STATE_ACTIVE || state == Call.STATE_RINGING)
                 ) {
                     applySilentTakeover(updated.callId, handle)
                 }
@@ -52,7 +58,16 @@ class PortalInCallService : InCallService() {
         callCallbacks[call] = callback
         call.registerCallback(callback)
 
-        if (snapshot.silent && snapshot.isActiveOrPending) {
+        val initialState = readState(call)
+        if (initialState == TELECOM_STATE_AUDIO_PROCESSING) {
+            PortalCallRegistry.shared.updateState(
+                callId = snapshot.callId,
+                newState = CallSnapshot.STATE_ACTIVE,
+                backgroundAudioActive = true,
+            )
+        } else if (snapshot.silent &&
+            (initialState == Call.STATE_ACTIVE || initialState == Call.STATE_RINGING)
+        ) {
             applySilentTakeover(snapshot.callId, handle)
         }
     }
@@ -140,6 +155,9 @@ class PortalInCallService : InCallService() {
 
     companion object {
         private const val TAG = "PortalInCallService"
+        // android.telecom.Call.STATE_AUDIO_PROCESSING (API 30+) and STATE_SIMULATED_RINGING (API 30+)
+        internal const val TELECOM_STATE_AUDIO_PROCESSING = 12
+        internal const val TELECOM_STATE_SIMULATED_RINGING = 13
         private val activeService = AtomicReference<PortalInCallService?>(null)
 
         fun isBound(): Boolean = activeService.get() != null
@@ -158,8 +176,10 @@ class PortalInCallService : InCallService() {
             Call.STATE_CONNECTING,
             Call.STATE_SELECT_PHONE_ACCOUNT,
             Call.STATE_PULLING_CALL -> CallSnapshot.STATE_DIALING
-            Call.STATE_RINGING -> CallSnapshot.STATE_RINGING
-            Call.STATE_ACTIVE -> CallSnapshot.STATE_ACTIVE
+            Call.STATE_RINGING,
+            TELECOM_STATE_SIMULATED_RINGING -> CallSnapshot.STATE_RINGING
+            Call.STATE_ACTIVE,
+            TELECOM_STATE_AUDIO_PROCESSING -> CallSnapshot.STATE_ACTIVE
             Call.STATE_HOLDING -> CallSnapshot.STATE_HOLDING
             Call.STATE_DISCONNECTING,
             Call.STATE_DISCONNECTED -> CallSnapshot.STATE_ENDED

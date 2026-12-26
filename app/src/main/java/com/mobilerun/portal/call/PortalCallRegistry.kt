@@ -212,13 +212,22 @@ class PortalCallRegistry(
         return snapshot
     }
 
-    fun onCallStateChanged(handle: ManagedCallHandle, newState: String): CallSnapshot? {
+    fun onCallStateChanged(
+        handle: ManagedCallHandle,
+        newState: String,
+        backgroundAudioActive: Boolean? = null,
+    ): CallSnapshot? {
         val now = clockMs()
         val snapshot = synchronized(lock) {
             val callId = handleToCallId[handle] ?: return null
             val entry = entries[callId] ?: return null
             val snap = entry.snapshot.copy(
                 state = newState,
+                backgroundAudioActive = when {
+                    newState == CallSnapshot.STATE_ENDED -> false
+                    backgroundAudioActive != null -> backgroundAudioActive
+                    else -> entry.snapshot.backgroundAudioActive
+                },
                 updatedAtMs = now,
                 endedAtMs = if (newState == CallSnapshot.STATE_ENDED) {
                     entry.snapshot.endedAtMs ?: now

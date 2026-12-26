@@ -197,4 +197,16 @@ class PortalCallControllerTest {
         assertFalse(BackgroundAudioReflection.enter(unsupportedCall))
         assertFalse(BackgroundAudioReflection.exit(unsupportedCall))
     }
+
+    @Test
+    fun mapsTelecomAudioProcessingAndSimulatedRingingStatesAccurately() {
+        assertEquals(
+            CallSnapshot.STATE_ACTIVE,
+            PortalInCallService.mapTelecomState(PortalInCallService.TELECOM_STATE_AUDIO_PROCESSING),
+        )
+        assertEquals(
+            CallSnapshot.STATE_RINGING,
+            PortalInCallService.mapTelecomState(PortalInCallService.TELECOM_STATE_SIMULATED_RINGING),
+        )
+    }
 }
