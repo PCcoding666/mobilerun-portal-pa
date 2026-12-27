@@ -1,3 +1,6 @@
+> **PA Patched Fork (`0.7.28-pa5`)**: This repository is a patched fork of [`droidrun/mobilerun-portal`](https://github.com/droidrun/mobilerun-portal) adding zero-PC on-device `uid 2000` bootstrap, a local `scrcpy-server 5.0.1` background virtual display HTTP API, gzip `/pa/live-state`, and an optional (off-by-default) silent call audio bridge.
+> See **[`README_PA.md`](README_PA.md)** for the 3-minute setup guide, API reference, cross-device compatibility notes, and third-party license attributions.
+
 <p align="center">
   <br><br><br>
   <picture>
