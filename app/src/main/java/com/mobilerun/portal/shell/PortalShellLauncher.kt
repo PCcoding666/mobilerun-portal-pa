@@ -65,8 +65,11 @@ object PortalShellLauncher {
         }
 
     /**
-     * Builds the Android 16 / HyperOS Toybox-safe launch command.
-     * Deliberately avoids bare `setsid` and single-quotes all dynamic arguments safely.
+     * Builds the Android 16 / HyperOS PTY-safe launch command for `libadb`'s `shell:` stream.
+     *
+     * Uses `trap '' HUP` + `setsid -d` (with `nohup` fallback) to detach `portal_pa_shell`
+     * into a new session reparented to PID 1, then waits up to 3s for the server socket to
+     * bind before letting the shell exit so `adbd` never kills the child on PTY teardown.
      */
     internal fun buildLaunchCommand(
         apkPath: String,
@@ -84,10 +87,15 @@ object PortalShellLauncher {
 
         val quotedApk = shellSingleQuote(apkPath)
         val quotedToken = shellSingleQuote(token)
-        return "pkill -f '^$processName'; sleep 0.3; " +
-            "nohup env CLASSPATH=$quotedApk app_process /system/bin " +
+        val portHex = "%04X".format(port)
+        val appProc = "env CLASSPATH=$quotedApk app_process /system/bin " +
             "--nice-name=$processName $mainClass $port $quotedToken $version " +
-            "</dev/null >/dev/null 2>&1 &"
+            "</dev/null >/dev/null 2>&1"
+        return "trap '' HUP; pkill -f '^$processName'; sleep 0.3; " +
+            "(trap '' HUP; if setsid -d true 2>/dev/null; then setsid -d $appProc & else nohup $appProc & fi); " +
+            "i=0; while [ \"\$i\" -lt 30 ]; do " +
+            "if grep -qi ':$portHex .* 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then break; fi; " +
+            "sleep 0.1; i=\$((i+1)); done"
     }
 
     internal fun shellSingleQuote(value: String): String =
@@ -167,7 +175,7 @@ object PortalShellLauncher {
     }
 
     private fun grantSelfPermissions(adb: PortalAdbManager) {
-        shell(adb, "pm grant ${BuildConfig.APPLICATION_ID} ${Manifest.permission.WRITE_SECURE_SETTINGS}")
+        shell(adb, "pm grant --user 0 ${BuildConfig.APPLICATION_ID} ${Manifest.permission.WRITE_SECURE_SETTINGS}")
     }
 
     private fun enableWirelessDebugging(context: Context) {

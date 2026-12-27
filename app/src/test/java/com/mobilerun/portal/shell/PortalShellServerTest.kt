@@ -67,7 +67,7 @@ class PortalShellServerTest {
                     args == listOf("dumpsys", "SurfaceFlinger", "--display-id") ->
                         LocalVirtualDisplayManager.CommandResult(
                             0,
-                            """Display 4619827677550801152 (Virtual display): displayName="scrcpy"""".toByteArray(),
+                            """Display 11529215049000078481 (Virtual display): displayName="scrcpy"""".toByteArray(),
                         )
                     args.take(4) == listOf("cmd", "package", "resolve-activity", "--brief") ->
                         LocalVirtualDisplayManager.CommandResult(
@@ -173,7 +173,7 @@ class PortalShellServerTest {
             assertNotNull(openReply)
             assertTrue(openReply!!.getBoolean("ok"))
             assertEquals(7, openReply.getInt("displayId"))
-            assertEquals(4619827677550801152L, openReply.getLong("surfaceId"))
+            assertEquals("11529215049000078481", openReply.getString("surfaceId"))
             assertEquals(1, harness.spawnedCommands.size)
             assertEquals(1, harness.connectedScids.size)
             val spawnedEnv = harness.spawnedCommands[0].second
@@ -231,7 +231,7 @@ class PortalShellServerTest {
             assertArrayEquals(harness.pngResponse, Base64.getDecoder().decode(shotReply.getString("pngBase64")))
             assertTrue(
                 harness.executedCommands.contains(
-                    listOf("screencap", "-p", "-d", "4619827677550801152"),
+                    listOf("screencap", "-p", "-d", "11529215049000078481"),
                 ),
             )
 

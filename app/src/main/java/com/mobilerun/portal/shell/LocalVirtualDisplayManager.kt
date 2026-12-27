@@ -70,7 +70,7 @@ class LocalVirtualDisplayManager(
         val runJar: File,
         val scid: String,
         val displayId: Int,
-        @Volatile var surfaceId: Long?,
+        @Volatile var surfaceId: String?,
         val width: Int,
         val height: Int,
         val dpi: Int,
@@ -301,7 +301,7 @@ class LocalVirtualDisplayManager(
             ?: return errorJson("surface_id_unavailable", "Unable to resolve SurfaceFlinger display id for scrcpy")
 
         val result = runCatching {
-            processRunner.exec(listOf("screencap", "-p", "-d", surfaceId.toString()), timeoutMs = 15_000L)
+            processRunner.exec(listOf("screencap", "-p", "-d", surfaceId), timeoutMs = 15_000L)
         }.getOrElse {
             return errorJson("screenshot_failed", it.message ?: it.toString())
         }
@@ -398,7 +398,7 @@ class LocalVirtualDisplayManager(
         }
     }
 
-    private fun resolveSurfaceIdWithRetry(): Long? {
+    private fun resolveSurfaceIdWithRetry(): String? {
         repeat(10) { attempt ->
             val out = runCatching {
                 processRunner.exec(listOf("dumpsys", "SurfaceFlinger", "--display-id"), timeoutMs = 5_000L)

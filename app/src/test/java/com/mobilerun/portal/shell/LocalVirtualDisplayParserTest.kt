@@ -24,12 +24,19 @@ class LocalVirtualDisplayParserTest {
     }
 
     @Test
-    fun parsesUniqueSurfaceFlingerDisplayIdIncluding64BitIds() {
+    fun parsesUniqueSurfaceFlingerDisplayIdIncludingUnsigned64BitIds() {
         val dumpsys = """
             Display 4630946446083044481 (HWC display 0): port=129 pnpId=QCM displayName=""
             Display 4619827677550801152 (Virtual display): displayName="scrcpy"
         """.trimIndent()
-        assertEquals(4619827677550801152L, VirtualDisplayParsers.parseScrcpySurfaceId(dumpsys))
+        assertEquals("4619827677550801152", VirtualDisplayParsers.parseScrcpySurfaceId(dumpsys))
+
+        // Android 16 SurfaceFlinger virtual displays set bit 63 (> Long.MAX_VALUE = 9223372036854775807)
+        val android16Dumpsys = """
+            Display 4630947033390710914 (HWC display 0): port=130 pnpId=QCM displayName=""
+            Display 11529215049000078481 (Virtual display): displayName="scrcpy"
+        """.trimIndent()
+        assertEquals("11529215049000078481", VirtualDisplayParsers.parseScrcpySurfaceId(android16Dumpsys))
 
         val duplicate = """
             Display 111 (Virtual display): displayName="scrcpy"

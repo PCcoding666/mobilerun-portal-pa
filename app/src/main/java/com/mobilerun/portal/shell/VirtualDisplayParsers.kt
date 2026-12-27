@@ -37,13 +37,16 @@ object VirtualDisplayParsers {
 
     /**
      * Parses the unique SurfaceFlinger display ID (`screencap -p -d <surfaceId>`) for `"scrcpy"`.
+     * Returns an unsigned 64-bit decimal string (since Android 16 SurfaceFlinger virtual display
+     * IDs frequently set bit 63, e.g. `11529215049000078481`, overflowing signed 64-bit [Long]).
      * Returns null when 0 or >1 scrcpy virtual displays exist to avoid capturing the wrong surface.
      */
-    fun parseScrcpySurfaceId(dumpsysOutput: String?): Long? {
+    fun parseScrcpySurfaceId(dumpsysOutput: String?): String? {
         if (dumpsysOutput.isNullOrEmpty()) return null
         val matches = SCRCPY_SURFACE_REGEX.findAll(dumpsysOutput).toList()
         if (matches.size != 1) return null
-        return matches[0].groupValues[1].toLongOrNull()
+        val raw = matches[0].groupValues[1]
+        return raw.takeIf { it.toULongOrNull() != null }
     }
 
     /**

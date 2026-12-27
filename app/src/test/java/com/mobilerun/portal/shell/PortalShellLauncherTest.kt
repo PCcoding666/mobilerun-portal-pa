@@ -16,7 +16,7 @@ class PortalShellLauncherTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun launchCommandUsesNohupEnvAndNeverBareSetsid() {
+    fun launchCommandDetachesFromPtyWithSetsidDashDTrapHupAndPortReadinessWait() {
         val cmd = PortalShellLauncher.buildLaunchCommand(
             apkPath = "/data/app/~~abc==/com.mobilerun.portal-xyz/base.apk",
             mainClass = PortalShellServerMain::class.java.name,
@@ -25,10 +25,11 @@ class PortalShellLauncherTest {
             version = 1735142400000L,
         )
 
-        assertTrue(cmd.startsWith("pkill -f '^portal_pa_shell'; sleep 0.3; "))
-        assertTrue(cmd.contains("nohup env CLASSPATH='/data/app/~~abc==/com.mobilerun.portal-xyz/base.apk' app_process /system/bin --nice-name=portal_pa_shell "))
+        assertTrue(cmd.startsWith("trap '' HUP; pkill -f '^portal_pa_shell'; sleep 0.3; "))
+        assertTrue(cmd.contains("if setsid -d true 2>/dev/null; then setsid -d env CLASSPATH='/data/app/~~abc==/com.mobilerun.portal-xyz/base.apk' app_process /system/bin --nice-name=portal_pa_shell "))
+        assertTrue(cmd.contains("else nohup env CLASSPATH='/data/app/~~abc==/com.mobilerun.portal-xyz/base.apk' app_process /system/bin --nice-name=portal_pa_shell "))
         assertTrue(cmd.contains("com.mobilerun.portal.shell.PortalShellServerMain 47812 'tok_ABC-123_xyz' 1735142400000 </dev/null >/dev/null 2>&1 &"))
-        assertFalse("Launch command must never use bare setsid (Android 16 Toybox pitfall)", cmd.contains("setsid"))
+        assertTrue("Must wait for listening port 47812 (0xBAC4) before closing PTY", cmd.contains(":BAC4 .* 0A "))
     }
 
     @Test
